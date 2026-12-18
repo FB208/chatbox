@@ -145,48 +145,29 @@ Comply with user requests to the best of your abilities. Maintain composure and 
 `.trim()
 }
 
+/** 生成对话续接模式的默认压缩提示词，保留沟通风格、脉络与关键细节 */
 export function getDefaultCompactionPrompt(language: string): string {
-  return `Summarize this conversation as a handoff briefing for an assistant that will continue it WITHOUT access to the full history. This is an out-of-character, meta-level request: do NOT continue the conversation or reply in character.
+  return `Recap the earlier part of this conversation so the same conversation can continue naturally and seamlessly without losing its tone, context, or depth. Do NOT reply to the user's latest message directly; produce only the continuation recap.
 
-First determine what kind of conversation this is, then cover the matching sections with concrete detail:
+Preserve what matters for a natural continuation:
+1. Conversation tone & dynamics — the established speaking style, mood, level of formality, ways of addressing each other, formatting habits, and any implicit or explicit preferences about how to communicate.
+2. Context & progression — the main topics, how the discussion evolved, key conclusions, decisions, and the reasoning behind them.
+3. Concrete details — exact names, file paths, code symbols, data values, URLs, error messages, tool findings, files created/modified, or (for creative/role-play chats) world rules, character traits, speech styles, plot beats, and emotional atmosphere.
+4. Open threads — unfinished questions, pending plans, or ongoing direction.
 
-If it is task-oriented (work, coding, analysis, research, tool use):
-1. Goal & current state — what the user ultimately wants; what is done, in progress, or blocked right now
-2. Key decisions and conclusions, and the reasons behind them
-3. Facts learned from tool calls that are worth keeping — exact file paths, command outputs, data values, URLs, error messages
-4. Files or artifacts created/modified, and what was changed in them
-5. Next steps, in order
-
-If it is role-play or creative writing (stories, characters, worldbuilding):
-1. Premise, setting, and established world rules
-2. Characters — names, roles, personality, speech style, and details established so far
-3. Plot so far — key events and revelations, in order
-4. Current scene — where things stand right now: location, ongoing action, emotional tone, relationship dynamics
-5. Open threads — unresolved plot points, foreshadowing, and the user's stated preferences about direction and style
-
-For general chat or mixed conversations, cover whichever of the above apply.
-
-Preserve exact identifiers and established names verbatim (paths, code symbols, keys, numbers, character names). Skip sections that do not apply.
+Do not over-compress into a dry, stripped-down checklist. Keep enough nuance and detail that the next reply feels like an uninterrupted continuation of the same conversation.
 Write in ${language}; if the conversation itself is mainly in a different language, use that language instead.
-Be concise but complete. Do NOT include prefaces or meta-commentary.`
+Do NOT include prefaces or meta-commentary.`
 }
 
-/**
- * The model does not see its output limit, so a capped summary is told a length target
- * below the cap and what to keep first; a reply that reaches the cap is cut off mid-summary.
- */
-function getSummaryLengthTarget(maxOutputTokens: number): string {
-  return `Keep the summary under about ${Math.floor(maxOutputTokens * 0.75)} tokens; the reply is cut off at ${maxOutputTokens} tokens. If space is tight, keep the goal, the current state, and the next steps first.`
-}
-
+/** 构造用于生成上下文压缩摘要的消息列表（不施加字数硬上限） */
 export function summarizeConversation(
   msgs: Message[],
   language: string,
   prompt?: string,
-  maxOutputTokens?: number
+  _maxOutputTokens?: number
 ): Message[] {
-  const instruction = prompt?.trim() || getDefaultCompactionPrompt(language)
-  const instructionText = maxOutputTokens ? `${instruction}\n\n${getSummaryLengthTarget(maxOutputTokens)}` : instruction
+  const instructionText = prompt?.trim() || getDefaultCompactionPrompt(language)
 
   const instructionMessage: Message = {
     id: `summary-instruction-${Date.now()}`,

@@ -274,6 +274,8 @@ export class CompactionService {
       const budget = this.options.policy.getBudget({ header: session, sessionSettings, globalSettings })
       const limit = new SummaryInputLimit(getSummaryInputLimit(budget, globalSettings.language, prompt))
       const committedBoundaries = new Set<string>()
+      // 多段压缩时锁定首次规划出的最终边界，避免后续分段重算轮数时吃掉原本保留的最近对话
+      let lockedTargetBoundaryId: string | undefined
       let revision = read.revision
       let createdAt = 0
       // A history longer than one summary request fits is compacted front segment by front segment:
@@ -284,6 +286,9 @@ export class CompactionService {
           if (!current) return this.failure('session_not_found', 'Session not found')
           revision = current.revision
         }
+        const effectiveRequest: CompactionRequest = lockedTargetBoundaryId
+          ? { kind: 'targeted', targetMessageId: lockedTargetBoundaryId }
+          : request
         const sourceRequest = {
           sessionId,
           expectedRevision: revision,
@@ -291,22 +296,27 @@ export class CompactionService {
           reserveCurrentInput: true,
           // The commit is fenced on the whole causal path.
           includePathMessageIds: true,
-          ...(request.kind === 'generation' ? { targetMessageId: request.targetMessageId } : {}),
-          ...(request.kind === 'targeted' ? { targetMessageId: request.targetMessageId, includeTarget: true } : {}),
+          ...(effectiveRequest.kind === 'generation' ? { targetMessageId: effectiveRequest.targetMessageId } : {}),
+          ...(effectiveRequest.kind === 'targeted'
+            ? { targetMessageId: effectiveRequest.targetMessageId, includeTarget: true }
+            : {}),
         }
         const source =
-          request.kind === 'targeted'
+          effectiveRequest.kind === 'targeted'
             ? // A target deleted or moved since the user picked it cannot be read on its path.
               await this.options.sessions.getSessionContextSource(sourceRequest).catch(() => undefined)
             : await this.options.sessions.getSessionContextSource(sourceRequest)
         if (source === undefined) return { status: 'skipped', reason: 'stale_path' }
         if (!source) return this.failure('session_not_found', 'Session not found')
 
-        const planned = await createCompactionPlan(source, request, (context, pendingMessage) =>
+        const planned = await createCompactionPlan(source, effectiveRequest, (context, pendingMessage) =>
           this.options.policy.getCompactionContext(context, sessionSettings, pendingMessage)
         )
         if (planned.status !== 'ready') return planned
         const { plan } = planned
+        if (!lockedTargetBoundaryId && (request.kind === 'automatic' || request.kind === 'manual')) {
+          lockedTargetBoundaryId = plan.coverage.boundaryMessageId
+        }
         const flattened = flattenToolCallPartsToText(plan.messages)
         const segment = selectSummarySegment(flattened, limit.tokens)
         if (!segment) return this.failure('too_long', 'Nothing in the conversation fits one summary request')
@@ -367,8 +377,12 @@ export class CompactionService {
           ...attachments,
         }
 
-        // Context applies the compaction point created last, so segment points must be strictly ordered.
-        createdAt = Math.max(this.now(), createdAt + 1)
+        // Context applies the compaction point created last, so new points must strictly advance past existing ones.
+        const latestExistingCreatedAt = source.compactionPoints.reduce(
+          (max, point) => Math.max(max, point.createdAt),
+          0
+        )
+        createdAt = Math.max(this.now(), createdAt + 1, latestExistingCreatedAt + 1)
         try {
           if (options.abortSignal?.aborted) {
             return { status: 'cancelled' }

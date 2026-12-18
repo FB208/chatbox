@@ -362,12 +362,12 @@ describe('CompactionService', () => {
     const result = await harness.service.run('session-1', { kind: 'manual' })
 
     expect(result.status, result.status === 'failed' ? result.failure.message : undefined).toBe('compacted')
-    expect(harness.session.compactionPoints?.[0]).toMatchObject({ boundaryMessageId: 'a3' })
-    expect(harness.session.messages.map((m) => m.id)).toEqual(['u1', 'a1', 'u2', 'a2', 'u3', 'a3', 'summary-message'])
+    expect(harness.session.compactionPoints?.[0]).toMatchObject({ boundaryMessageId: 'a2' })
+    expect(harness.session.messages.map((m) => m.id)).toEqual(['u1', 'a1', 'u2', 'a2', 'summary-message', 'u3', 'a3'])
 
     // The summarizer saw only the covered range, with the tool call flattened to text.
     const summaryInput = harness.generate.mock.calls[0][0]
-    expect(summaryInput.messages.map((m) => m.id)).toEqual(['u1', 'a1', 'u2', 'a2', 'u3', 'a3'])
+    expect(summaryInput.messages.map((m) => m.id)).toEqual(['u1', 'a1', 'u2', 'a2'])
     const flattenedParts = summaryInput.messages[1].contentParts ?? []
     expect(flattenedParts.some((part) => part.type === 'tool-call')).toBe(false)
     expect(
@@ -388,10 +388,10 @@ describe('CompactionService', () => {
     const result = await harness.service.run('session-1', { kind: 'manual' })
 
     expect(result.status, result.status === 'failed' ? result.failure.message : undefined).toBe('compacted')
-    expect(harness.session.compactionPoints?.[0]).toMatchObject({ boundaryMessageId: 'a130' })
+    expect(harness.session.compactionPoints?.[0]).toMatchObject({ boundaryMessageId: 'a120' })
     const summaryInput = harness.generate.mock.calls[0][0]
-    expect(summaryInput.messages).toHaveLength(260)
-    expect(summaryInput.messages.at(-1)?.id).toBe('a130')
+    expect(summaryInput.messages).toHaveLength(240)
+    expect(summaryInput.messages.at(-1)?.id).toBe('a120')
   })
 
   test.each([false, true])('preserves messages arriving during compaction (force=%s)', async (force) => {
@@ -410,14 +410,14 @@ describe('CompactionService', () => {
     await expect(harness.service.run('session-1', { kind: force ? 'manual' : 'automatic' })).resolves.toMatchObject({
       status: 'compacted',
     })
-    expect(harness.session.compactionPoints?.[0].boundaryMessageId).toBe('a4')
+    expect(harness.session.compactionPoints?.[0].boundaryMessageId).toBe('a2')
     expect(
       selectContextMessages(harness.session.messages, {
         compactionPoints: harness.session.compactionPoints,
       }).map((item) => item.id)
-    ).toEqual(['system', 'summary-message', 'new-user'])
+    ).toEqual(['system', 'summary-message', 'u3', 'a3', 'u4', 'a4', 'new-user'])
     const summaryInput = harness.generate.mock.calls[0][0]
-    expect(summaryInput.messages.map((item) => item.id)).toEqual(['system', ...messages.map((item) => item.id)])
+    expect(summaryInput.messages.map((item) => item.id)).toEqual(['system', 'u1', 'a1', 'u2', 'a2'])
   })
 
   test('honors the per-session auto-compaction override before invoking policy', async () => {
@@ -654,11 +654,14 @@ describe('attachments of compacted history', () => {
     })
     await expect(harness.service.run('session-1', { kind: 'manual' })).resolves.toMatchObject({
       status: 'compacted',
-      attachments: { compactedFiles: [report, notes] },
+      attachments: { compactedFiles: [report] },
     })
     harness.session.messages.push(message('user-3', 'user'), message('assistant-3', 'assistant'))
-    // The second summary covers the first one, whose attachments it carries forward.
-    await expect(harness.service.run('session-1', { kind: 'manual' })).resolves.toMatchObject({ status: 'compacted' })
+    // The second summary covers the first one and user-2, carrying both attachments forward.
+    await expect(harness.service.run('session-1', { kind: 'manual' })).resolves.toMatchObject({
+      status: 'compacted',
+      attachments: { compactedFiles: [report, notes] },
+    })
     return harness.session
   }
 
@@ -851,7 +854,7 @@ describe('history too long for one summary request', () => {
     const result = await harness.service.run('session-1', { kind: 'manual' }, { onSegment: (s) => segments.push(s) })
 
     expect(result.status, result.status === 'failed' ? result.failure.message : undefined).toBe('compacted')
-    expect(result).toMatchObject({ coverage: { kind: 'conversation', boundaryMessageId: 'a3' } })
+    expect(result).toMatchObject({ coverage: { kind: 'targeted', boundaryMessageId: 'a2' } })
     const calls = harness.generate.mock.calls.map(([call]) => call)
     expect(calls.length).toBeGreaterThan(1)
     for (const call of calls) expect(requestChars(call)).toBeLessThan(windowChars)
@@ -859,10 +862,10 @@ describe('history too long for one summary request', () => {
     expect(JSON.stringify(calls[1].messages)).toContain('Summary 1')
     const points = harness.session.compactionPoints ?? []
     expect(points).toHaveLength(calls.length)
-    expect(points.at(-1)).toMatchObject({ boundaryMessageId: 'a3' })
+    expect(points.at(-1)).toMatchObject({ boundaryMessageId: 'a2' })
     expect(
       selectContextMessages(harness.session.messages, { compactionPoints: points }).map((item) => item.id)
-    ).toEqual(['system', points.at(-1)?.summaryMessageId])
+    ).toEqual(['system', points.at(-1)?.summaryMessageId, 'u3', 'a3'])
     expect(segments.map((segment) => segment.index)).toEqual(calls.map((_, index) => index + 1))
     expect(segments.at(-1)?.estimatedCount).toBe(calls.length)
   })
@@ -895,10 +898,10 @@ describe('history too long for one summary request', () => {
 
     const result = await harness.service.run('session-1', { kind: 'manual' })
 
-    expect(result).toMatchObject({ status: 'compacted', coverage: { boundaryMessageId: 'a2' } })
+    expect(result).toMatchObject({ status: 'compacted', coverage: { boundaryMessageId: 'a1' } })
     const calls = harness.generate.mock.calls.map(([call]) => call)
     expect(requestChars(calls[1])).toBeLessThanOrEqual(requestChars(calls[0]) / 2)
-    expect(harness.session.compactionPoints?.at(-1)).toMatchObject({ boundaryMessageId: 'a2' })
+    expect(harness.session.compactionPoints?.at(-1)).toMatchObject({ boundaryMessageId: 'a1' })
   })
 
   const fiveLong = () => [
@@ -915,7 +918,7 @@ describe('history too long for one summary request', () => {
 
     const result = await harness.service.run('session-1', { kind: 'automatic' })
 
-    expect(result).toMatchObject({ status: 'compacted', coverage: { kind: 'conversation', boundaryMessageId: 'a3' } })
+    expect(result).toMatchObject({ status: 'compacted', coverage: { kind: 'targeted', boundaryMessageId: 'a2' } })
     expect(harness.generate.mock.calls.length).toBeGreaterThan(1)
   })
 
@@ -1015,7 +1018,7 @@ describe('history too long for one summary request', () => {
 
     const result = await harness.service.run('session-1', { kind: 'manual' })
 
-    expect(result).toMatchObject({ status: 'compacted', coverage: { boundaryMessageId: 'a3' } })
+    expect(result).toMatchObject({ status: 'compacted', coverage: { boundaryMessageId: 'a2' } })
     const accepted = harness.generate.mock.calls
       .map(([call]) => call)
       .filter((call) => requestChars(call) <= providerChars)

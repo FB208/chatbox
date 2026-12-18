@@ -3,43 +3,22 @@ import { summarizeConversation } from '@shared/prompts'
 import type { ModelImageResolver } from '@shared/services/model-message-converter'
 import { estimateImageTokens } from '@shared/token-estimation/attachments'
 import { getMessageText } from '@shared/utils/message'
-import { getReasoningProviderOptions } from '@shared/utils/reasoning-control'
+import { resolveReasoningProviderOptions } from '@shared/utils/reasoning-control'
 import { prepareModelMessages } from '../../generation/model-message-preparation'
 import type { Message, ProviderOptions, SessionSettings } from '../../types'
-import { ModelProviderEnum } from '../../types/provider'
 import { COMPACTION_SUMMARY_ALLOWANCE_MAX_TOKENS, estimateTokensBySampling } from '../token-estimation/math'
 
 /**
- * Parameters that turn reasoning off for a summary request: the ones the input box sends
- * for its "off" level. Ollama maps `reasoning_effort: none` to `think: false`; gpt-oss
- * cannot turn thinking off.
- */
-function getSummaryReasoningOffOptions(
-  provider: string | undefined,
-  model: Pick<ModelInterface, 'modelId' | 'apiStyle'>
-): ProviderOptions | undefined {
-  if (provider === ModelProviderEnum.Ollama) {
-    return /(?:^|\/)gpt-oss/i.test(model.modelId) ? undefined : { openaiCompatible: { reasoningEffort: 'none' } }
-  }
-  return getReasoningProviderOptions(provider, { modelId: model.modelId, apiStyle: model.apiStyle }, 'off')
-}
-
-/**
- * Creates the summary model. When the request turns reasoning off, the reply is only the
- * summary, so it is capped at the summary allowance the compaction planned for and the cap
- * is returned for the prompt's length target; otherwise thinking would count toward the cap
- * and the model keeps the caller's limit.
+ * 创建摘要模型：不强行关闭思考，也不施加 4096 硬上限，直接沿用当前会话模型的输出与思考设置。
  */
 export async function createSummaryModel<T extends SessionSettings>(
   settings: T,
   createModel: (settings: T) => Promise<ModelInterface>,
-  allowanceTokens = COMPACTION_SUMMARY_ALLOWANCE_MAX_TOKENS
+  _allowanceTokens?: number
 ): Promise<{ model: ModelInterface; providerOptions?: ProviderOptions; maxOutputTokens?: number }> {
   const model = await createModel(settings)
-  const providerOptions = getSummaryReasoningOffOptions(settings.provider, model)
-  if (!providerOptions) return { model }
-  const maxTokens = Math.min(settings.maxTokens ?? allowanceTokens, allowanceTokens)
-  return { model: await createModel({ ...settings, maxTokens }), providerOptions, maxOutputTokens: maxTokens }
+  const providerOptions = resolveReasoningProviderOptions(settings, settings.provider, model.modelId)
+  return { model, providerOptions }
 }
 
 /** The estimate a summary request is sized by; tool calls are expected to be flattened to text already. */

@@ -151,83 +151,44 @@ describe('generateCompactionSummaryWithModel', () => {
 })
 
 describe('createSummaryModel', () => {
-  function create(
-    provider: string,
-    modelId: string,
-    extra: Partial<SessionSettings> = {},
-    apiStyle?: string,
-    allowanceTokens?: number
-  ) {
+  function create(provider: string, modelId: string, extra: Partial<SessionSettings> = {}, apiStyle?: string) {
     const createModel = vi.fn(
       async (settings: SessionSettings) => ({ modelId, apiStyle, settings }) as unknown as ModelInterface
     )
     return {
       createModel,
-      result: createSummaryModel(
-        { provider: provider as ModelProvider, modelId, ...extra },
-        createModel,
-        allowanceTokens
-      ),
+      result: createSummaryModel({ provider: provider as ModelProvider, modelId, ...extra }, createModel),
     }
   }
 
-  it.each([
-    ['openai', 'gpt-5', { openai: { reasoningEffort: 'minimal', forceReasoning: true } }],
-    ['claude', 'claude-sonnet-4-5', { claude: { thinking: { type: 'disabled', budgetTokens: 0 } } }],
-    ['gemini', 'gemini-2.5-flash', { google: { thinkingConfig: { thinkingBudget: 0, includeThoughts: false } } }],
-    ['deepseek', 'deepseek-v4-flash', { deepseek: { thinking: { type: 'disabled' } } }],
-    ['qwen', 'qwen3-32b', { openaiCompatible: { enable_thinking: false } }],
-    ['ollama', 'qwen3:8b', { openaiCompatible: { reasoningEffort: 'none' } }],
-  ])('turns %s %s reasoning off with the input box off options and caps the reply', async (provider, modelId, off) => {
-    const { createModel, result } = create(provider, modelId)
-    const { model, providerOptions } = await result
-    expect(providerOptions).toEqual(off)
-    expect(createModel).toHaveBeenLastCalledWith(expect.objectContaining({ maxTokens: 4096 }))
-    expect(model).toBe(await createModel.mock.results.at(-1)?.value)
+  it('follows the current session reasoning providerOptions and keeps session maxTokens without hard cap', async () => {
+    const reasoningOptions = { openai: { reasoningEffort: 'high' as const } }
+    const { createModel, result } = create('openai', 'gpt-5', {
+      maxTokens: 32_000,
+      providerOptionsByModel: { 'openai:gpt-5': reasoningOptions },
+    })
+    const { model, providerOptions, maxOutputTokens } = await result
+    expect(providerOptions).toEqual(reasoningOptions)
+    expect(maxOutputTokens).toBeUndefined()
+    expect(createModel).toHaveBeenCalledTimes(1)
+    expect(createModel).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 32_000 }))
+    expect(model).toBe(await createModel.mock.results[0]?.value)
   })
 
-  it('caps the reply at the summary allowance of the run', async () => {
-    const { createModel, result } = create('openai', 'gpt-5', {}, undefined, 1500)
-    expect((await result).maxOutputTokens).toBe(1500)
-    expect(createModel).toHaveBeenLastCalledWith(expect.objectContaining({ maxTokens: 1500 }))
-  })
-
-  it('keeps a smaller user output limit', async () => {
-    const { createModel, result } = create('openai', 'gpt-5', { maxTokens: 1024 })
-    await result
-    expect(createModel).toHaveBeenLastCalledWith(expect.objectContaining({ maxTokens: 1024 }))
-  })
-
-  it.each([
-    ['openai', 'gpt-4o'],
-    ['openai', 'o3'],
-    ['claude', 'claude-opus-4-5'],
-    ['gemini', 'gemini-2.5-pro'],
-    ['gemini', 'gemini-2.0-flash'],
-    ['xAI', 'grok-4'],
-    ['ollama', 'gpt-oss:20b'],
-    ['lm-studio', 'qwen3-8b'],
-  ])('sends no reasoning options and keeps the limit for %s %s', async (provider, modelId) => {
-    const { createModel, result } = create(provider, modelId, { maxTokens: 32_000 })
+  it('sends no reasoning options when the session has no reasoning override configured', async () => {
+    const { createModel, result } = create('openai', 'gpt-4o', { maxTokens: 16_000 })
     const { providerOptions, maxOutputTokens } = await result
     expect(providerOptions).toBeUndefined()
     expect(maxOutputTokens).toBeUndefined()
     expect(createModel).toHaveBeenCalledTimes(1)
-    expect(createModel).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 32_000 }))
-  })
-
-  it('uses the API style of the created model', async () => {
-    const { result } = create('chatbox-ai', 'gemini-2.5-flash', {}, 'google')
-    expect((await result).providerOptions).toEqual({
-      google: { thinkingConfig: { thinkingBudget: 0, includeThoughts: false } },
-    })
+    expect(createModel).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 16_000 }))
   })
 })
 
 describe('generateCompactionSummaryWithModel request options', () => {
   it('sends the given reasoning options with the summary request', async () => {
     const { chat, model } = modelWith({ supportsVision: false })
-    const providerOptions = { openai: { reasoningEffort: 'none' as const } }
+    const providerOptions = { openai: { reasoningEffort: 'high' as const } }
     await generateCompactionSummaryWithModel({
       model,
       providerOptions,
@@ -237,7 +198,7 @@ describe('generateCompactionSummaryWithModel request options', () => {
     expect(chat.mock.calls[0]?.[1]).toMatchObject({ providerOptions })
   })
 
-  it('tells the model the length target of its output cap', async () => {
+  it('does not inject a hard token cutoff instruction into the summary prompt', async () => {
     const { chat, model } = modelWith({ supportsVision: false })
     await generateCompactionSummaryWithModel({
       model,
@@ -245,7 +206,7 @@ describe('generateCompactionSummaryWithModel request options', () => {
       messages: [{ id: 'user', role: 'user', contentParts: [{ type: 'text', text: 'Hi' }] }],
       languageName: 'English',
     })
-    expect(JSON.stringify(chat.mock.calls[0]?.[0]?.at(-1))).toContain('cut off at 1228 tokens')
+    expect(JSON.stringify(chat.mock.calls[0]?.[0]?.at(-1))).not.toContain('cut off at')
   })
 })
 

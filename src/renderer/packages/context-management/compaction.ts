@@ -10,6 +10,7 @@ import {
 } from '@chatbox/core/application/context'
 import { hasPendingSessionGeneration, withSessionGenerationLock } from '@chatbox/core/generation'
 import type { SessionLockState } from '@chatbox/core/session/action-gates'
+import { estimatePrunedToolTokensSaved } from '@shared/context'
 import { t } from 'i18next'
 import { v4 as uuidv4 } from 'uuid'
 import { rendererApplication } from '@/app/renderer-application'
@@ -60,8 +61,23 @@ const compactionService = new CompactionService({
           language: globalSettings.language,
         })
         const budget = resolveSessionCompactionBudget(sessionSettings, globalSettings)
+        if (!budget) return null
         // The estimate counts the history only; tools and every extra instruction sit outside it.
-        return budget ? { tokens: estimate.totalTokens + getRequestOverheadBeyond(requestOverhead), budget } : null
+        let tokens = estimate.totalTokens + getRequestOverheadBeyond(requestOverhead)
+        // 第一层轻度瘦身：超阈值且历史包含工具调用时，先扣除折叠较早轮次大工具输出可释放的 Token，避免过早触发摘要
+        if (tokens > budget.thresholdTokens && (estimate.breakdown?.context.toolCalls ?? 0) > 0) {
+          const source = await rendererApplication.sessions.getSessionContextSource({
+            sessionId,
+            maxContextMessageCount: sessionSettings.maxContextMessageCount,
+            reserveCurrentInput: true,
+          })
+          if (source) {
+            const contextMessages = getCompactionContext(source, sessionSettings, pendingMessage)
+            const candidate = pendingMessage ? [...contextMessages, pendingMessage] : contextMessages
+            tokens = Math.max(0, tokens - estimatePrunedToolTokensSaved(candidate))
+          }
+        }
+        return { tokens, budget }
       } catch (error) {
         log.warn('Failed to estimate automatic compaction input', { sessionId, error })
         return null

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Message } from '../../types'
-import { findLastCompactionBoundaryMessage } from './compaction-boundary'
+import {
+  findCompactionBoundaryPreservingRecentTurns,
+  findLastCompactionBoundaryMessage,
+} from './compaction-boundary'
 
 function message(id: string, role: Message['role'], overrides: Partial<Message> = {}): Message {
   return { id, role, contentParts: [{ type: 'text', text: id }], ...overrides }
@@ -53,5 +56,21 @@ describe('findLastCompactionBoundaryMessage', () => {
       message('fork', 'assistant', { isForkMarker: true }),
     ]
     expect(findLastCompactionBoundaryMessage(messages)?.id).toBe('u4')
+  })
+})
+
+describe('findCompactionBoundaryPreservingRecentTurns', () => {
+  it('preserves the most recent 10 turns when the conversation has more than 10 turns', () => {
+    const boundary = findCompactionBoundaryPreservingRecentTurns(conversation(14))
+    expect(boundary?.id).toBe('a4')
+  })
+
+  it('preserves half of the turns when there are 2 to 10 turns', () => {
+    expect(findCompactionBoundaryPreservingRecentTurns(conversation(8))?.id).toBe('a4')
+    expect(findCompactionBoundaryPreservingRecentTurns(conversation(2))?.id).toBe('a1')
+  })
+
+  it('falls back to the last eligible message when only 1 turn exists', () => {
+    expect(findCompactionBoundaryPreservingRecentTurns(conversation(1))?.id).toBe('a1')
   })
 })

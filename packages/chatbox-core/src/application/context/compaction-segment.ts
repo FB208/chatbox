@@ -11,12 +11,12 @@ export const MIN_SEGMENT_TOKENS = 512
 /** Room kept for the omission marker a shortened message gains. */
 const OMISSION_MARKER_TOKENS = 32
 
-/** History tokens one summary request can carry by the window estimate; unlimited when the window is unknown. */
+/** 计算单次摘要请求可容纳的历史 Token 上限（按模型输出预留空间留余量，不施加摘要字数硬上限） */
 export function getSummaryInputLimit(budget: CompactionBudget | null, language: string, prompt?: string): number {
   if (!budget) return Number.POSITIVE_INFINITY
   const instruction = summarizeConversation([], language, prompt)[0]
   return Math.floor(
-    (budget.contextWindow - budget.summaryAllowanceTokens) * SEGMENT_FILL_RATIO -
+    (budget.contextWindow - budget.outputReserveTokens) * SEGMENT_FILL_RATIO -
       estimateSummaryInputTokens(instruction)
   )
 }

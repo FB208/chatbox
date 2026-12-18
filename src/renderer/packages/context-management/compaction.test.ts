@@ -317,8 +317,8 @@ describe('runCompactionWithUIState', () => {
     expect(result, `Summary input tokens (cl100k_base): ${countInputTokens(summarizedMessages)}`).toMatchObject({
       status: 'compacted',
     })
-    expect(countInputTokens(summarizedMessages)).toBe(12)
-    expect(summarizedMessages).toEqual(sendContext.filter((message) => message.id !== pending.id))
+    expect(countInputTokens(summarizedMessages)).toBe(6)
+    expect(summarizedMessages).toEqual(sendContext.filter((message) => message.id !== pending.id).slice(0, 2))
     expect(getCompactionUIState(session.id).status).toBe('completed')
   })
 

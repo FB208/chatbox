@@ -19,6 +19,13 @@ export {
   TOOL_FLATTEN_ARGS_PREVIEW_CHARS,
   TOOL_FLATTEN_RESULT_PREVIEW_CHARS,
 } from './tool-flatten'
+export {
+  estimatePrunedToolTokensSaved,
+  type PruneStaleToolResultsOptions,
+  pruneStaleToolResults,
+  STALE_TOOL_RESULT_KEEP_RECENT_TURNS,
+  STALE_TOOL_RESULT_MIN_CHARS,
+} from './tool-pruning'
 export { estimateMessageToolCallTokens, estimateToolCallPartTokens } from './tool-tokens'
 export type {
   AttachmentResolver,

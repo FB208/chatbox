@@ -1,4 +1,14 @@
-import { buildContext, flattenToolCallPartsToText, selectMessagesBeforeTarget } from '@shared/context'
+import {
+  buildContext,
+  estimateMessageToolCallTokens,
+  flattenToolCallPartsToText,
+  pruneStaleToolResults,
+  selectMessagesBeforeTarget,
+} from '@shared/context'
+import { getTokenizerType } from '@shared/token-estimation/tokenizer'
+import { getMessageText } from '@shared/utils/message'
+import { estimateTokensBySampling } from '../application/token-estimation/math'
+import { getCompactionBudgetForModel } from '../application/token-estimation/TokenEstimationService'
 import type { AttachmentPolicy } from '@shared/context/attachments'
 import type { Message, MessageContentParts } from '@shared/types'
 import type { MemoryToolContext } from '@shared/types/agent-persona'
@@ -80,6 +90,30 @@ export class BasicGenerationPreparation<TContext> implements GenerationPreparati
       ...attachmentPolicy,
       language: request.globalSettings.language,
     })
+    // 第一层轻度瘦身：上下文超过阈值时，先折叠较早轮次的大体积工具输出
+    const compactionBudget =
+      request.settings.provider && request.settings.modelId
+        ? getCompactionBudgetForModel({
+            model: { provider: request.settings.provider, modelId: request.settings.modelId },
+            compactionThreshold: request.globalSettings.compactionThreshold,
+            maxOutputTokens: request.settings.maxTokens,
+          })
+        : null
+    if (compactionBudget) {
+      const tokenizerType = getTokenizerType({
+        provider: request.settings.provider!,
+        modelId: request.settings.modelId!,
+      })
+      let estimatedTokens = 0
+      for (const message of promptMessages) {
+        estimatedTokens +=
+          estimateTokensBySampling(getMessageText(message, false), tokenizerType) +
+          estimateMessageToolCallTokens(message)
+      }
+      if (estimatedTokens > compactionBudget.thresholdTokens) {
+        promptMessages = pruneStaleToolResults(promptMessages)
+      }
+    }
     const tools = (await this.options.prepareTools?.(request, promptMessages)) ?? { tools: {} }
     if (Object.keys(tools.tools).length === 0) {
       promptMessages = flattenToolCallPartsToText(promptMessages)

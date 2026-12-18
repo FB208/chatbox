@@ -1,6 +1,9 @@
 import type { SessionContextSource } from '../../ports/session-context-source'
 import type { Message } from '../../types'
-import { findLastCompactionBoundaryMessage } from './compaction-boundary'
+import {
+  findCompactionBoundaryPreservingRecentTurns,
+  findLastCompactionBoundaryMessage,
+} from './compaction-boundary'
 import type { CompactionCoverage, CompactionRequest, CompactionServiceResult } from './compaction-types'
 
 export interface CompactionPlan {
@@ -37,13 +40,20 @@ export async function createCompactionPlan(
       return { status: 'skipped', reason: 'stale_path' }
   }
   const context = await selectContext(source, request.kind === 'automatic' ? request.pendingMessage : undefined)
-  const boundary = findLastCompactionBoundaryMessage(context)
+  const lastEligible = findLastCompactionBoundaryMessage(context)
+  const boundary =
+    request.kind === 'automatic' || request.kind === 'manual'
+      ? findCompactionBoundaryPreservingRecentTurns(context)
+      : lastEligible
   if (!boundary) return { status: 'failed', failure: { code: 'no_messages', message: 'No messages to compact' } }
   // The target must close the summarized window itself; a filtered target (a failed reply) has no compaction point.
   if (request.kind === 'targeted' && boundary.id !== request.targetMessageId)
     return { status: 'skipped', reason: 'stale_path' }
   if (!source.pathMessageIds) throw new Error('Compaction requires the causal path identities')
   const boundaryIndex = context.findIndex((message) => message.id === boundary.id)
+  const isPartialPrefix = lastEligible !== undefined && boundary.id !== lastEligible.id
+  const pathEnd = isPartialPrefix ? source.pathMessageIds.indexOf(boundary.id) : source.pathMessageIds.length - 1
+  if (pathEnd === -1) throw new Error('Compaction boundary is outside its causal path')
   return {
     status: 'ready',
     plan: {
@@ -51,9 +61,12 @@ export async function createCompactionPlan(
       coverage:
         request.kind === 'generation'
           ? { ...request, boundaryMessageId: boundary.id }
-          : { kind: request.kind === 'targeted' ? 'targeted' : 'conversation', boundaryMessageId: boundary.id },
+          : {
+              kind: request.kind === 'targeted' || isPartialPrefix ? 'targeted' : 'conversation',
+              boundaryMessageId: boundary.id,
+            },
       threadId: source.thread.threadId,
-      pathMessageIds: source.pathMessageIds,
+      pathMessageIds: isPartialPrefix ? source.pathMessageIds.slice(0, pathEnd + 1) : source.pathMessageIds,
     },
   }
 }

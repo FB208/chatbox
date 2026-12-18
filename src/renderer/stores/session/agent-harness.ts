@@ -1,8 +1,15 @@
+import { estimateTokensBySampling } from '@chatbox/core/application/token-estimation/math'
 import { createMemoryToolContext, type MemoryToolContext } from '@chatbox/core/application/memory'
 import type { SessionContextBeforeTarget, SessionHeader } from '@chatbox/core/ports'
 import { type SessionResourceLibraryView, sessionFileResources } from '@chatbox/core/session/resource-library'
 import { buildAgentPersonaPrompt, buildMemoriesSection } from '@shared/agent-persona/prompt'
-import { buildContext, flattenToolCallPartsToText, selectMessagesBeforeTarget } from '@shared/context'
+import {
+  buildContext,
+  estimateMessageToolCallTokens,
+  flattenToolCallPartsToText,
+  pruneStaleToolResults,
+  selectMessagesBeforeTarget,
+} from '@shared/context'
 import type { AttachmentPolicy } from '@shared/context/attachments'
 import type { AttachmentResolver } from '@shared/context/types'
 import {
@@ -30,7 +37,8 @@ import type {
 } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
 import { combineMemoryStateTokens } from '@shared/types/agent-persona'
-import { sequenceMessages } from '@shared/utils/message'
+import { getTokenizerType } from '@shared/token-estimation/tokenizer'
+import { getMessageText, sequenceMessages } from '@shared/utils/message'
 import { resolveRequestReasoningReplay } from '@shared/utils/reasoning-control'
 import {
   formatTimestampWithZone,
@@ -45,6 +53,7 @@ import {
   convertToModelMessages,
   injectModelSystemPrompt,
 } from '@/packages/model-calls/message-utils'
+import { resolveSessionCompactionBudget } from '@/packages/context-management/compaction-detector'
 import { getOS } from '@/packages/navigator'
 import platform from '@/platform'
 import { createSandboxProvider } from '@/sandbox'
@@ -278,6 +287,23 @@ export async function prepareAgentGenerationHarness(
     maxContextMessageCount: settings.maxContextMessageCount,
     language: globalSettings.language,
   })
+
+  // 第一层轻度瘦身：上下文超过压缩阈值时，折叠较早轮次的大体积工具输出，不动对话原文与持久化记录
+  const compactionBudget = resolveSessionCompactionBudget(settings, globalSettings)
+  if (compactionBudget) {
+    const tokenizerType = getTokenizerType(
+      settings.provider && settings.modelId ? { provider: settings.provider, modelId: settings.modelId } : undefined
+    )
+    let estimatedTokens = 0
+    for (const message of promptMsgs) {
+      estimatedTokens +=
+        estimateTokensBySampling(getMessageText(message, false), tokenizerType) +
+        estimateMessageToolCallTokens(message)
+    }
+    if (estimatedTokens > compactionBudget.thresholdTokens) {
+      promptMsgs = pruneStaleToolResults(promptMsgs)
+    }
+  }
 
   // Agent mode owns its identity header: session-level system messages are
   // dropped from the transcript. A Copilot's prompt is frozen into the snapshot

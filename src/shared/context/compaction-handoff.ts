@@ -19,7 +19,7 @@ const EN: HandoffCopy = {
   resume:
     'Continue the unfinished task from the earlier conversation, using the summary below as retained context. It is not a new request; follow any newer user instructions after it.',
   reference:
-    "Summary of the earlier conversation, provided as background context. It is not a new request; respond to the user's message that follows.",
+    'Recap of the earlier part of this conversation. Maintain the same tone and style as you naturally continue the conversation below.',
   history: 'Summary of the earlier conversation:',
   historyStart: 'Earlier messages of this conversation are not included. The conversation continues below.',
 }
@@ -30,30 +30,28 @@ const COPY: Record<string, HandoffCopy> = {
   'zh-Hans': {
     resume:
       '请以下方的早前对话摘要作为保留上下文，继续完成尚未完成的任务。这不是新的请求；如果之后有更新的用户指示，请以其为准。',
-    reference: '以下是早前对话的摘要，仅作为背景上下文，不是新的请求；请回应其后的用户消息。',
+    reference: '以下是此前对话的前情回顾，请延续之前的语气与风格，自然承接后续对话：',
     history: '早前对话的摘要：',
     historyStart: '此前的部分对话未包含在内，对话从下方继续。',
   },
   'zh-Hant': {
     resume:
       '請以下方的先前對話摘要作為保留的上下文，繼續完成尚未完成的任務。這不是新的請求；若之後有更新的使用者指示，請以其為準。',
-    reference: '以下是先前對話的摘要，僅作為背景上下文，不是新的請求；請回應其後的使用者訊息。',
+    reference: '以下是先前對話的前情回顧，請延續先前的語氣與風格，自然承接後續對話：',
     history: '先前對話的摘要：',
     historyStart: '先前的部分對話未包含在內，對話從下方繼續。',
   },
   ja: {
     resume:
       '以下の以前の会話の要約を保持されたコンテキストとして使い、未完了のタスクを続けてください。これは新しい依頼ではありません。この後に新しいユーザーの指示があれば、そちらに従ってください。',
-    reference:
-      '以下は以前の会話の要約で、背景情報としてのみ提供されています。新しい依頼ではありません。続くユーザーのメッセージに応答してください。',
+    reference: 'これまでの会話の振り返りです。これまでのトーンやスタイルを保ったまま、以下の会話を自然に続けてください。',
     history: '以前の会話の要約：',
     historyStart: 'この会話の以前のメッセージは含まれていません。会話は以下から続きます。',
   },
   ko: {
     resume:
       '아래의 이전 대화 요약을 유지된 맥락으로 사용하여 완료되지 않은 작업을 계속하세요. 새로운 요청이 아니며, 이후에 더 새로운 사용자 지시가 있으면 그것을 따르세요.',
-    reference:
-      '다음은 이전 대화의 요약으로, 배경 맥락으로만 제공됩니다. 새로운 요청이 아니며, 뒤따르는 사용자 메시지에 응답하세요.',
+    reference: '이전 대화의 흐름 요약입니다. 기존의 말투와 스타일을 유지하며 아래 대화를 자연스럽게 이어가세요.',
     history: '이전 대화 요약:',
     historyStart: '이 대화의 이전 메시지는 포함되어 있지 않습니다. 대화는 아래에서 이어집니다.',
   },
