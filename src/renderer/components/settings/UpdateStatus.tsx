@@ -15,12 +15,13 @@ import { ICON_STROKE_WIDTH } from '@/components/common/IconButton'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { useCopied } from '@/hooks/useCopied'
 import { getLogger } from '@/lib/utils'
-import { buildChatboxUrl } from '@/packages/remote'
 import platform from '@/platform'
 import iconPNG from '@/static/icon.png'
 import { installUpdate, useUpdateStore } from '@/stores/updateStore'
 
 const log = getLogger('update-status')
+const GITHUB_RELEASES_URL = 'https://github.com/FB208/chatbox/releases'
+const GITHUB_LATEST_RELEASE_URL = `${GITHUB_RELEASES_URL}/latest`
 
 /** App icon, name and version, with a copy action for bug reports. */
 export function AppVersionHeader({ version }: { version: string }) {
@@ -140,7 +141,7 @@ function DesktopUpdateStatus({ language }: { language: string }) {
   const updateVersion = useUpdateStore((s) => s.version)
   const lastCheckedAt = useUpdateStore((s) => s.lastCheckedAt)
   const versionLabel = updateVersion ? `v${updateVersion}` : ''
-  const changelogUrl = `https://chatboxai.app/${language.split('-')[0] || 'en'}/help-center/changelog`
+  const changelogUrl = GITHUB_RELEASES_URL
 
   const handleCheck = async () => {
     useUpdateStore.setState({ status: 'checking', error: null })
@@ -233,7 +234,7 @@ function DesktopUpdateStatus({ language }: { language: string }) {
                 variant="subtle"
                 color="chatbox-secondary"
                 fw={400}
-                onClick={() => platform.openLink(buildChatboxUrl('/redirect_app/homepage/'))}
+                onClick={() => platform.openLink(GITHUB_LATEST_RELEASE_URL)}
               >
                 {t('Download from official site')}
               </Button>
@@ -269,9 +270,9 @@ function DesktopUpdateStatus({ language }: { language: string }) {
   }
 }
 
-function ExternalUpdateStatus({ language, needCheckUpdate }: { language: string; needCheckUpdate: boolean }) {
+function ExternalUpdateStatus({ needCheckUpdate }: { language: string; needCheckUpdate: boolean }) {
   const { t } = useTranslation()
-  const openDownloadPage = () => platform.openLink(buildChatboxUrl(`/redirect_app/check_update/${language}`))
+  const openDownloadPage = () => platform.openLink(GITHUB_LATEST_RELEASE_URL)
 
   if (needCheckUpdate) {
     return (

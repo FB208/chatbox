@@ -33,7 +33,6 @@ export function RouteComponent() {
   const language = useLanguage()
   const autoLaunch = useSettingsStore((s) => s.autoLaunch)
   const autoUpdate = useSettingsStore((s) => s.autoUpdate)
-  const betaUpdate = useSettingsStore((s) => s.betaUpdate)
   const setSettings = useSettingsStore((s) => s.setSettings)
   const helpLanguage = language.split('-')[0] || 'en'
   const hasVersion = /\d/.test(version.version)
@@ -62,14 +61,6 @@ export function RouteComponent() {
             checked={autoUpdate}
             onChange={(checked) => setSettings({ autoUpdate: checked })}
           />
-          {/* biome-ignore lint/nursery/useUniqueElementIds: Setting ids are stable settings-search anchors. */}
-          <SettingSwitchRow
-            settingId="beta-update"
-            label={t('Beta updates')}
-            description={t('Get new features earlier; beta builds may be less stable.')}
-            checked={betaUpdate}
-            onChange={(checked) => setSettings({ betaUpdate: checked })}
-          />
         </SettingsSection>
       )}
       <SettingsSection title={t('Help & feedback')}>
@@ -81,7 +72,7 @@ export function RouteComponent() {
               ? (t("What's new in {{version}}", { version: version.version }) ?? undefined)
               : undefined
           }
-          onClick={() => platform.openLink(`https://chatboxai.app/${helpLanguage}/help-center/changelog`)}
+          onClick={() => platform.openLink('https://github.com/FB208/chatbox/releases')}
         />
         <LinkRow
           icon={rowIcon(IconHelpCircle)}

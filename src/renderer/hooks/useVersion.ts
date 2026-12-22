@@ -48,15 +48,18 @@ async function checkNeedUpdate(version: string): Promise<boolean> {
 /** App version and update availability, checked once per interval for every component that reads it. */
 export default function useVersion() {
   const remoteConfig = useAtomValue(remoteConfigAtom)
-  const { data: version = '' } = useQuery({
+  const { data: rawVersion = '' } = useQuery({
     queryKey: ['app-version'],
     queryFn: () => platform.getVersion(),
     staleTime: Number.POSITIVE_INFINITY,
   })
+  // 将内部 SemVer 映射版本（如 1.25.0-custom.1）还原为 4 段显示版本（1.25.0.1）
+  const version = rawVersion.replace(/^(\d+\.\d+\.\d+)-custom\.(\d+)$/, '$1.$2')
   const { data: needCheckUpdate = false } = useQuery({
-    queryKey: ['app-update-check', version],
-    queryFn: () => checkNeedUpdate(version),
-    enabled: Boolean(version),
+    queryKey: ['app-update-check', rawVersion],
+    queryFn: () => checkNeedUpdate(rawVersion),
+    // 桌面端统一通过主进程 GitHub Release 自动更新通道检查，不再向原版接口轮询
+    enabled: Boolean(rawVersion) && platform.type !== 'desktop',
     staleTime: UPDATE_CHECK_INTERVAL_MS,
     refetchInterval: UPDATE_CHECK_INTERVAL_MS,
     refetchIntervalInBackground: true,
@@ -70,17 +73,17 @@ export default function useVersion() {
     () =>
       isStoreReviewPlatform &&
       Date.now() - getInitialTime() < 24 * 3600 * 1000 &&
-      version &&
+      rawVersion &&
       remoteConfig.current_version &&
-      compareVersions(version, remoteConfig.current_version) === 1,
-    [version, remoteConfig]
+      compareVersions(rawVersion, remoteConfig.current_version) === 1,
+    [rawVersion, remoteConfig]
   )
 
   // True when all async data needed to evaluate isExceeded has loaded.
   // On non-store platforms this is always true (no defense to evaluate).
   // On store platforms we must wait for both version AND remoteConfig.current_version
   // before the guide-navigation guard in __root.tsx can make a reliable decision.
-  const isExceededResolved = isStoreReviewPlatform ? !!(version && remoteConfig.current_version) : true
+  const isExceededResolved = isStoreReviewPlatform ? !!(rawVersion && remoteConfig.current_version) : true
 
   return {
     version,

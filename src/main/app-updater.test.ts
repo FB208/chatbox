@@ -73,20 +73,42 @@ describe('desktop update checks', () => {
     expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1)
   })
 
-  it('still tries a different feed if the update metadata request fails', async () => {
+  it('uses FB208/chatbox GitHub releases on the latest channel', async () => {
     const { send, check } = setup()
-    const networkError = new Error('First feed unavailable')
-    vi.mocked(autoUpdater.checkForUpdates)
-      .mockImplementationOnce(async () => {
-        autoUpdater.emit('error', networkError)
-        throw networkError
-      })
-      .mockResolvedValueOnce(null)
+    vi.mocked(autoUpdater.checkForUpdates).mockResolvedValueOnce(null)
 
     await expect(check()).resolves.toEqual({ started: true })
 
-    expect(autoUpdater.setFeedURL).toHaveBeenCalledTimes(2)
-    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2)
+    expect(autoUpdater.channel).toBe('latest')
+    expect(autoUpdater.allowPrerelease).toBe(false)
+    expect(autoUpdater.allowDowngrade).toBe(false)
+    expect(autoUpdater.setFeedURL).toHaveBeenCalledTimes(1)
+    expect(autoUpdater.setFeedURL).toHaveBeenCalledWith({
+      provider: 'github',
+      owner: 'FB208',
+      repo: 'chatbox',
+      releaseType: 'release',
+    })
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1)
     expect(send.mock.calls).toEqual([['updater:not-available', undefined]])
+  })
+
+  it('formats mapped custom semver versions back to 4-segment display versions', () => {
+    const { send } = setup()
+    const baseInfo = {
+      version: '1.25.0-custom.2',
+      files: [],
+      path: 'Chatbox-1.25.0.2-Setup.exe',
+      sha512: 'sha512',
+      releaseDate: '2026-12-22T00:00:00.000Z',
+    }
+
+    autoUpdater.emit('update-available', baseInfo)
+    autoUpdater.emit('update-downloaded', { ...baseInfo, downloadedFile: 'Chatbox-1.25.0.2-Setup.exe' })
+
+    expect(send.mock.calls).toEqual([
+      ['updater:available', { version: '1.25.0.2' }],
+      ['updater:downloaded', { version: '1.25.0.2' }],
+    ])
   })
 })

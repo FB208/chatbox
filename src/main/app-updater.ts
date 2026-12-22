@@ -7,6 +7,14 @@ import { getLogger } from './util'
 
 const log = getLogger('app-updater')
 
+const GITHUB_UPDATE_OWNER = 'FB208'
+const GITHUB_UPDATE_REPO = 'chatbox'
+
+/** 将内部 SemVer 映射版本（如 1.25.0-custom.1）还原为 4 段显示版本（1.25.0.1） */
+function formatDisplayVersion(version: string): string {
+  return version.replace(/^(\d+\.\d+\.\d+)-custom\.(\d+)$/, '$1.$2')
+}
+
 function sendToRenderer(win: BrowserWindow | null, channel: string, data?: unknown) {
   if (win && !win.isDestroyed()) {
     win.webContents.send(channel, data)
@@ -16,7 +24,6 @@ function sendToRenderer(win: BrowserWindow | null, channel: string, data?: unkno
 export class AppUpdater {
   private getWindow: () => BrowserWindow | null
   private isChecking = false
-  private suppressError = false
 
   constructor(getWindow: () => BrowserWindow | null) {
     this.getWindow = getWindow
@@ -31,7 +38,7 @@ export class AppUpdater {
     })
 
     autoUpdater.on('update-available', (info) => {
-      sendToRenderer(this.getWindow(), 'updater:available', { version: info.version })
+      sendToRenderer(this.getWindow(), 'updater:available', { version: formatDisplayVersion(info.version) })
     })
 
     autoUpdater.on('update-not-available', () => {
@@ -48,15 +55,12 @@ export class AppUpdater {
     })
 
     autoUpdater.on('update-downloaded', (info) => {
-      sendToRenderer(this.getWindow(), 'updater:downloaded', { version: info.version })
+      sendToRenderer(this.getWindow(), 'updater:downloaded', { version: formatDisplayVersion(info.version) })
     })
 
     autoUpdater.on('error', (err) => {
       log.error('auto_updater error:', err)
-      // Suppress error events during feed URL fallback to avoid false error flashes
-      if (!this.suppressError) {
-        sendToRenderer(this.getWindow(), 'updater:error', { message: err?.message || 'Unknown error' })
-      }
+      sendToRenderer(this.getWindow(), 'updater:error', { message: err?.message || 'Unknown error' })
     })
 
     // Guard against double-registration (defensive — AppUpdater is singleton)
@@ -65,7 +69,7 @@ export class AppUpdater {
       if (this.isChecking) return { started: false }
       try {
         const result = await this.tryUpdate()
-        // electron-updater returns null without firing events in dev mode or when all URLs fail
+        // electron-updater returns null without firing events in dev mode
         if (!result) sendToRenderer(this.getWindow(), 'updater:not-available')
       } catch (e) {
         log.error('auto_updater: check failed', e)
@@ -92,6 +96,7 @@ export class AppUpdater {
     }
   }
 
+  /** 通过 GitHub Release 正式通道检查并下载更新 */
   async tryUpdate() {
     if (this.isChecking) {
       log.info('auto_updater: check already in progress, skipping')
@@ -100,42 +105,23 @@ export class AppUpdater {
 
     this.isChecking = true
     try {
-      const feedUrls = [
-        'https://chatboxai.app/api/auto_upgrade',
-        'https://api.chatboxai.app/api/auto_upgrade',
-        'https://api.ai-chatbox.com/api/auto_upgrade',
-        'https://api.chatboxapp.xyz/api/auto_upgrade',
-        'https://api.chatboxai.com/api/auto_upgrade',
-      ]
-
-      const settings = getSettings()
-      autoUpdater.channel = settings.betaUpdate ? 'beta' : 'latest'
+      autoUpdater.channel = 'latest'
+      autoUpdater.allowPrerelease = false
       autoUpdater.allowDowngrade = false
+      autoUpdater.setFeedURL({
+        provider: 'github',
+        owner: GITHUB_UPDATE_OWNER,
+        repo: GITHUB_UPDATE_REPO,
+        releaseType: 'release',
+      })
 
-      let lastError: Error | null = null
-      for (const url of feedUrls) {
-        try {
-          autoUpdater.setFeedURL(url)
-          // Suppress error events from failed URLs — only the final error matters
-          this.suppressError = true
-          const result = await autoUpdater.checkForUpdates()
-          this.suppressError = false
-          // The download rejects separately from the update check. The updater's
-          // error event already reports the failure to the renderer.
-          void result?.downloadPromise?.catch(() => {})
-          return result
-        } catch (e) {
-          lastError = e instanceof Error ? e : new Error(String(e))
-          log.error(`auto_updater: attempt failed: ${url}. `, e)
-        }
-      }
-      this.suppressError = false
-      // All URLs failed — throw so callers handle it (don't return null, which would be misread as "no update")
-      if (lastError) throw lastError
-      return null
+      const result = await autoUpdater.checkForUpdates()
+      // The download rejects separately from the update check. The updater's
+      // error event already reports the failure to the renderer.
+      void result?.downloadPromise?.catch(() => {})
+      return result
     } finally {
       this.isChecking = false
-      this.suppressError = false
     }
   }
 }
