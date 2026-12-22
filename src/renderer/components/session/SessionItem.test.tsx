@@ -8,7 +8,9 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 const {
   archiveSessionMock,
+  confirmSessionDeletionMock,
   countArchivedSessionsMetaMock,
+  deleteSessionMock,
   isSmallScreenMock,
   platformMock,
   restoreSessionMock,
@@ -18,7 +20,9 @@ const {
   updateSessionHeaderMock,
 } = vi.hoisted(() => ({
   archiveSessionMock: vi.fn(),
+  confirmSessionDeletionMock: vi.fn(),
   countArchivedSessionsMetaMock: vi.fn(),
+  deleteSessionMock: vi.fn(),
   isSmallScreenMock: vi.fn(() => false),
   platformMock: { type: 'desktop' },
   restoreSessionMock: vi.fn(),
@@ -50,7 +54,13 @@ vi.mock('@/app/renderer-application', async (importOriginal) => {
     },
   }
 })
-vi.mock('@/stores/session/crud', () => ({ switchCurrentSession: switchCurrentSessionMock }))
+vi.mock('@/presentation/session/session-deletion-confirmation', () => ({
+  confirmSessionDeletion: confirmSessionDeletionMock,
+}))
+vi.mock('@/stores/session/crud', () => ({
+  deleteSession: deleteSessionMock,
+  switchCurrentSession: switchCurrentSessionMock,
+}))
 vi.mock('@/stores/toastActions', () => ({ add: toastAddMock }))
 vi.mock('@/stores/uiStore', () => ({
   useUIStore: (selector: (state: { setShowSidebar: () => void }) => unknown) => selector({ setShowSidebar: vi.fn() }),
@@ -96,7 +106,9 @@ describe('SessionItem', () => {
     isSmallScreenMock.mockReturnValue(false)
     platformMock.type = 'desktop'
     archiveSessionMock.mockResolvedValue(undefined)
+    confirmSessionDeletionMock.mockResolvedValue(true)
     countArchivedSessionsMetaMock.mockResolvedValue(0)
+    deleteSessionMock.mockResolvedValue(undefined)
     restoreSessionMock.mockResolvedValue(undefined)
     routerNavigateMock.mockResolvedValue(undefined)
     updateSessionHeaderMock.mockResolvedValue(undefined)
@@ -124,6 +136,7 @@ describe('SessionItem', () => {
     expect(await screen.findByText('Move to project')).toBeTruthy()
     expect(screen.getByText('Pin')).toBeTruthy()
     expect(screen.getByText('Archive')).toBeTruthy()
+    expect(screen.getByText('Delete')).toBeTruthy()
     expect(screen.queryByText('Adjust order')).toBeNull()
   })
 
@@ -492,6 +505,73 @@ describe('SessionItem', () => {
     )
     expect(countArchivedSessionsMetaMock).not.toHaveBeenCalled()
     expect(consoleError).toHaveBeenCalledWith('Failed to archive session:', archiveError)
+    consoleError.mockRestore()
+  })
+
+  test('deletes the chat after confirming twice from the hover action button', async () => {
+    renderItem(true)
+
+    fireEvent.click(screen.getByTestId(TestId.sidebar.sessionDelete))
+    expect(deleteSessionMock).not.toHaveBeenCalled()
+    expect(screen.getByTestId(TestId.sidebar.sessionDeleteConfirm)).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId(TestId.sidebar.sessionDeleteConfirm))
+
+    await waitFor(() => expect(deleteSessionMock).toHaveBeenCalledWith(session.id))
+    expect(confirmSessionDeletionMock).toHaveBeenCalledWith(session.id)
+    expect(routerNavigateMock).toHaveBeenCalledWith({ to: '/', replace: true })
+  })
+
+  test('resets hover delete confirmation when pointer leaves the row', () => {
+    renderItem(false)
+
+    fireEvent.click(screen.getByTestId(TestId.sidebar.sessionDelete))
+    expect(screen.getByTestId(TestId.sidebar.sessionDeleteConfirm)).toBeTruthy()
+
+    fireEvent.pointerLeave(screen.getByTestId(TestId.sidebar.sessionItem))
+    expect(screen.queryByTestId(TestId.sidebar.sessionDeleteConfirm)).toBeNull()
+    expect(screen.getByTestId(TestId.sidebar.sessionDelete)).toBeTruthy()
+  })
+
+  test('deletes the chat after double-checking from the context menu', async () => {
+    renderItem(false)
+
+    fireEvent.contextMenu(screen.getByTestId(TestId.sidebar.sessionItem))
+    const deleteMenuItem = await screen.findByRole('button', { name: 'Delete' })
+    fireEvent.click(deleteMenuItem)
+
+    expect(deleteSessionMock).not.toHaveBeenCalled()
+    const confirmMenuItem = await screen.findByRole('button', { name: 'Confirm?' })
+    fireEvent.click(confirmMenuItem)
+
+    await waitFor(() => expect(deleteSessionMock).toHaveBeenCalledWith(session.id))
+    expect(routerNavigateMock).not.toHaveBeenCalled()
+  })
+
+  test('aborts deletion when sandbox artifact confirmation is declined', async () => {
+    confirmSessionDeletionMock.mockResolvedValueOnce(false)
+    renderItem(true)
+
+    fireEvent.click(screen.getByTestId(TestId.sidebar.sessionDelete))
+    fireEvent.click(screen.getByTestId(TestId.sidebar.sessionDeleteConfirm))
+
+    await waitFor(() => expect(confirmSessionDeletionMock).toHaveBeenCalledWith(session.id))
+    expect(deleteSessionMock).not.toHaveBeenCalled()
+    expect(routerNavigateMock).not.toHaveBeenCalled()
+  })
+
+  test('reports delete failures with a toast notification', async () => {
+    const deleteError = new Error('delete failed')
+    deleteSessionMock.mockRejectedValueOnce(deleteError)
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    renderItem(true)
+
+    fireEvent.click(screen.getByTestId(TestId.sidebar.sessionDelete))
+    fireEvent.click(screen.getByTestId(TestId.sidebar.sessionDeleteConfirm))
+
+    await waitFor(() => expect(toastAddMock).toHaveBeenCalledWith('Failed to delete chat. Please try again.'))
+    expect(routerNavigateMock).not.toHaveBeenCalled()
+    expect(consoleError).toHaveBeenCalledWith('Failed to delete session:', deleteError)
     consoleError.mockRestore()
   })
 })

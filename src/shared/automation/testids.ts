@@ -121,6 +121,8 @@ export const TestId = {
     sessionTitle: 'session-title',
     sessionPin: 'session-pin',
     sessionArchive: 'session-archive',
+    sessionDelete: 'sidebar-session-delete',
+    sessionDeleteConfirm: 'sidebar-session-delete-confirm',
     sessionSwitchHint: 'session-switch-hint',
     pinnedSection: 'sidebar-pinned-section',
     projectsSection: 'sidebar-projects-section',

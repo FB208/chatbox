@@ -5,15 +5,17 @@ import type { SessionMetaRecord } from '@shared/types'
 import {
   IconArchive,
   IconArrowsMoveVertical,
+  IconCheck,
   IconClockHour4,
   IconFolderShare,
   IconLoader2,
   IconPinned,
   IconPinnedFilled,
+  IconTrash,
 } from '@tabler/icons-react'
 import clsx from 'clsx'
 import dayjs from 'dayjs'
-import { type MouseEvent, memo, type PointerEvent, useRef, useState } from 'react'
+import { type MouseEvent, memo, type PointerEvent, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { rendererApplication } from '@/app/renderer-application'
 import { ShortcutKeysChip } from '@/components/Shortcut'
@@ -23,7 +25,8 @@ import { useTouchLayout } from '@/hooks/useTouchLayout'
 import { navigateToSettings } from '@/modals/settings-navigation'
 import { getRouter } from '@/navigation'
 import { showSessionArchiveUndo } from '@/presentation/session/session-archive-notification'
-import { switchCurrentSession } from '@/stores/session/crud'
+import { confirmSessionDeletion } from '@/presentation/session/session-deletion-confirmation'
+import { deleteSession, switchCurrentSession } from '@/stores/session/crud'
 import { useSessionActivity } from '@/stores/sessionActivityStore'
 import * as toastActions from '@/stores/toastActions'
 import { useUIStore } from '@/stores/uiStore'
@@ -33,6 +36,7 @@ import { ScalableIcon } from '../common/ScalableIcon'
 import { useSidebarContextMenu } from './useSidebarContextMenu'
 
 const ARCHIVED_SESSION_CLEANUP_THRESHOLD = 600
+const DELETE_CONFIRM_TIMEOUT_MS = 5000
 
 function formatSessionTime(createdAt: number) {
   const created = dayjs(createdAt)
@@ -75,6 +79,8 @@ function SessionItem(props: Props) {
           : t('Completed')
   const pinActionLabel = session.starred ? t('Unpin') : t('Pin')
   const archiveActionLabel = t('Archive')
+  const deleteActionLabel = t('Delete')
+  const confirmDeleteLabel = t('Confirm?')
   const moveToProjectLabel = t('Move to project')
   const openMoveToProject = () => {
     void NiceModal.show('session-folder-move', { sessionId: session.id, folderId: session.folderId })
@@ -97,6 +103,9 @@ function SessionItem(props: Props) {
   // const smallSize = theme.typography.pxToRem(20)
 
   const [archiving, setArchiving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const deleteConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [actionTooltipDismissed, setActionTooltipDismissed] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [draftName, setDraftName] = useState('')
@@ -117,6 +126,24 @@ function SessionItem(props: Props) {
   })
   const renameClickStartedOnSelectedSessionRef = useRef(selected)
 
+  /** 清理悬浮删除按钮的二次确认状态与超时定时器 */
+  const resetDeleteConfirm = () => {
+    if (deleteConfirmTimerRef.current) {
+      clearTimeout(deleteConfirmTimerRef.current)
+      deleteConfirmTimerRef.current = null
+    }
+    setConfirmingDelete(false)
+  }
+
+  useEffect(
+    () => () => {
+      if (deleteConfirmTimerRef.current) {
+        clearTimeout(deleteConfirmTimerRef.current)
+      }
+    },
+    []
+  )
+
   const stopItemClick = (event: MouseEvent | PointerEvent) => {
     event.stopPropagation()
     event.preventDefault()
@@ -132,6 +159,7 @@ function SessionItem(props: Props) {
     if (touchLayout || props.isReordering || !renameClickStartedOnSelectedSessionRef.current) {
       return
     }
+    resetDeleteConfirm()
     setDraftName(session.name)
     setRenaming(true)
   }
@@ -148,7 +176,7 @@ function SessionItem(props: Props) {
   }
 
   const archiveCurrentSession = async () => {
-    if (archiving) {
+    if (archiving || deleting) {
       return
     }
     setArchiving(true)
@@ -195,8 +223,37 @@ function SessionItem(props: Props) {
     setArchiving(false)
   }
 
+  /** 执行当前会话删除（含沙箱文件确认与选中会话删除后跳回首页） */
+  const deleteCurrentSession = async () => {
+    if (deleting || archiving) {
+      return
+    }
+    if (!(await confirmSessionDeletion(session.id))) {
+      return
+    }
+    setDeleting(true)
+    try {
+      await deleteSession(session.id)
+    } catch (error) {
+      console.error('Failed to delete session:', error)
+      toastActions.add(t('Failed to delete chat. Please try again.') || '')
+      setDeleting(false)
+      return
+    }
+
+    if (selected) {
+      await getRouter()
+        .navigate({ to: '/', replace: true })
+        .catch((error) => {
+          console.error('Failed to navigate after deleting session:', error)
+        })
+    }
+    setDeleting(false)
+  }
+
   const handlePointerLeave = () => {
     clearLongPressTimer()
+    resetDeleteConfirm()
     setActionTooltipDismissed(false)
   }
 
@@ -234,9 +291,24 @@ function SessionItem(props: Props) {
       text: archiveActionLabel || '',
       testId: touchLayout ? TestId.sidebar.sessionArchive : undefined,
       icon: IconArchive,
-      disabled: archiving,
+      disabled: archiving || deleting,
       onClick: () => {
         void archiveCurrentSession()
+      },
+    },
+    { divider: true },
+    {
+      text: deleteActionLabel || '',
+      testId: touchLayout ? TestId.sidebar.sessionDelete : undefined,
+      confirmTestId: touchLayout ? TestId.sidebar.sessionDeleteConfirm : undefined,
+      icon: IconTrash,
+      color: 'chatbox-error',
+      doubleCheck: {
+        color: 'chatbox-error',
+      },
+      disabled: deleting || archiving,
+      onClick: () => {
+        void deleteCurrentSession()
       },
     },
   ]
@@ -413,11 +485,12 @@ function SessionItem(props: Props) {
             variant="transparent"
             size={20}
             color="chatbox-tertiary"
+            disabled={deleting}
             loading={archiving}
             onPointerDown={stopItemClick}
             onClick={async (event) => {
               stopItemClick(event)
-              if (archiving) {
+              if (archiving || deleting) {
                 return
               }
               dismissActionTooltip()
@@ -425,6 +498,47 @@ function SessionItem(props: Props) {
             }}
           >
             <ScalableIcon icon={IconArchive} className="text-inherit" size={16} />
+          </ActionIcon>
+        </Tooltip>
+
+        <Tooltip
+          label={confirmingDelete ? confirmDeleteLabel : deleteActionLabel}
+          openDelay={confirmingDelete ? 0 : 1000}
+          withArrow
+          disabled={actionTooltipDismissed}
+        >
+          <ActionIcon
+            data-testid={confirmingDelete ? TestId.sidebar.sessionDeleteConfirm : TestId.sidebar.sessionDelete}
+            aria-label={confirmingDelete ? confirmDeleteLabel : deleteActionLabel}
+            variant="transparent"
+            size={20}
+            color={confirmingDelete ? 'chatbox-error' : 'chatbox-tertiary'}
+            disabled={archiving}
+            loading={deleting}
+            onPointerDown={stopItemClick}
+            onClick={async (event) => {
+              stopItemClick(event)
+              if (deleting || archiving) {
+                return
+              }
+              if (!confirmingDelete) {
+                setConfirmingDelete(true)
+                deleteConfirmTimerRef.current = setTimeout(() => {
+                  deleteConfirmTimerRef.current = null
+                  setConfirmingDelete(false)
+                }, DELETE_CONFIRM_TIMEOUT_MS)
+                return
+              }
+              resetDeleteConfirm()
+              dismissActionTooltip()
+              await deleteCurrentSession()
+            }}
+          >
+            {confirmingDelete ? (
+              <ScalableIcon icon={IconCheck} className="text-inherit" size={16} />
+            ) : (
+              <ScalableIcon icon={IconTrash} className="text-inherit" size={16} />
+            )}
           </ActionIcon>
         </Tooltip>
       </Flex>
